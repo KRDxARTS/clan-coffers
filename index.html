@@ -348,21 +348,50 @@ function famPage(f){const y=Math.floor(now()/12),a=base(f)+1,end=f.gone?mi(f.end
 const editor=()=>{const[t,i]=edit.split(':'),o=D[t].find(x=>x.id==i);if(!o)return '';const n='inputmode="numeric"';
  return `<div class="veil"><section role="dialog" aria-modal="true"><h2>${T('دەستکاری تۆمار','Edit record')}</h2>${t=='e'?inp('e1',T('ناوی کۆچکردوو','Name of the deceased'),o.dead):t=='x'?inp('e1',T('تێبینی','Note'),o.note):inp('e1',T('ژمارەی مانگ','Number of months'),o.months,n)}${inp('e2',T('بڕ (دینار)','Amount (IQD)'),t=='e'?o.cost:o.v,n)}${inp('e3',T('بەروار','Date'),o.date,'type="date"')}<div class="row">${btn('saveedit',T('تۆمارکردن','Save'),'go')}${btn('close',T('نەخێر','Cancel'))}</div></section></div>`};
 let pend=null;
-// sync: records live in fund.json in a private GitHub repository; the token stays on this device only
-const GK=KEY+'G',BK=KEY+'B',J=JSON.stringify;
-let G=null,rev=0,busy=false,st='',offer=null,later_;try{G=JSON.parse(localStorage.getItem(GK))}catch(e){}
+// live sync through Firebase; the password is never stored by this page
+const FB={apiKey:"AIzaSyATP4mu71r7C5_gm37TFp3p0cko6jqiBj0",authDomain:"clan-fund.firebaseapp.com",projectId:"clan-fund",storageBucket:"clan-fund.firebasestorage.app",messagingSenderId:"689489408256",appId:"1:689489408256:web:d191b4c821e6e194ad43e5"};
+const EMAIL='family@clan-fund.firebaseapp.com',CDN='https://www.gstatic.com/firebasejs/13.5.0/';
+const GK=KEY+'F',BK=KEY+'B',J=JSON.stringify;
+let G=null,rev=0,busy=false,st='',offer=null,latest=null,later_,fb=null,user=null,known=false,loading=false;try{G=JSON.parse(localStorage.getItem(GK))}catch(e){}
 const put_=(k,v)=>{try{localStorage.setItem(k,J(v))}catch(e){}};
 const setSt=t=>{st=t;const el=$('st');if(el)el.textContent=t};
-function later(){clearTimeout(later_);later_=setTimeout(sync,1500)}
-function changed(){rev++;if(G?.ready){G.dirty=1;put_(GK,G);later()}}
-const gh=async(path,o={})=>{const r=await fetch('https://api.github.com/repos/'+G.repo+path,{...o,cache:'no-store',headers:{Authorization:'Bearer '+G.token,Accept:'application/vnd.github+json'}});return r};
-const need=r=>{if(!r.ok)throw r.status;return r.json()};
-async function getRemote(){const r=await gh('/contents/fund.json');if(r.status==404)return null;const j=await need(r);
- let c=j.content;if(j.encoding!='base64')c=(await need(await gh('/git/blobs/'+j.sha))).content;
- const y=readCopy(new TextDecoder().decode(Uint8Array.from(atob(c.replace(/\s/g,'')),x=>x.charCodeAt(0))));if(!y)throw 'bad';return {d:y.d,sha:j.sha}}
-async function putRemote(text,sha){let bin='';new TextEncoder().encode(text).forEach(b=>bin+=String.fromCharCode(b));
- const r=await gh('/contents/fund.json',{method:'PUT',body:J({message:'Update fund records',content:btoa(bin),sha})});
- if(r.status==409||r.status==422)throw 'again';return (await need(r)).content.sha}
+const redraw=()=>{if(!document.activeElement?.matches?.('input,textarea,select'))draw()};
+function later(){clearTimeout(later_);later_=setTimeout(push,1000)}
+function changed(){rev++;if(G?.on){G.dirty=1;put_(GK,G);later()}}
+const syncError=e=>{const c=String(e?.code||e);return /invalid-credential|wrong-password|user-not-found/.test(c)?T('وشەی نهێنی هەڵەیە','Wrong password'):/permission-denied/.test(c)?T('ڕێگەپێدان نییە، یاساکانی Firebase بپشکنە','Not allowed. Check the Firebase rules'):/too-many-requests/.test(c)?T('هەوڵی زۆر، کەمێک چاوەڕێ بکە','Too many tries. Wait a little'):T('هاوکات نەکرا، ئینتەرنێت بپشکنە','Not synced. Check the internet')};
+const fail=e=>setSt('⚠ '+syncError(e));
+const stamp=()=>setSt('☁ ✓ '+new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}));
+const read=snap=>{const x=snap.data(),y=readCopy(x.json);if(!y)throw 'bad';return {d:y.d,v:x.v}};
+async function startSync(){if(fb||loading)return;loading=true;
+ try{const[a,au,fs]=await Promise.all(['app','auth','firestore'].map(n=>import(CDN+'firebase-'+n+'.js')));
+  const app=a.initializeApp(FB),auth=au.getAuth(app),db=fs.getFirestore(app);fb={au,fs,auth,db,ref:fs.doc(db,'fund','data')};let off=null;
+  au.onAuthStateChanged(auth,u=>{user=u;known=true;off?.();off=null;latest=null;offer=null;
+   if(u){setSt('⟳');off=fs.onSnapshot(fb.ref,{includeMetadataChanges:true},incoming,fail)}else setSt('');redraw()})}
+ catch(e){fail(e)}
+ loading=false}
+function incoming(snap){if(snap.metadata.fromCache||snap.metadata.hasPendingWrites)return;
+ try{latest=snap.exists()?read(snap):{none:1};apply_()}catch(e){fail(e)}}
+function apply_(){if(!latest||busy||!user)return;const r=latest;
+ if(r.none){if(!G?.on){G={on:1,v:0};}G.dirty=1;put_(GK,G);return push()}
+ if(!G?.on){
+  // a device with no changes of its own simply takes the online records
+  if(!D.log.length)return use(r);
+  offer=r;return redraw()}
+ if(r.v!==G.v){let base={};try{base=JSON.parse(localStorage.getItem(BK))||{}}catch(e){}
+  const theirs=J(r.d);D=G.dirty?merge(base,D,JSON.parse(theirs)):JSON.parse(theirs);G.v=r.v;put_(KEY,D);put_(BK,JSON.parse(theirs));put_(GK,G);stamp();redraw()}
+ else stamp();
+ if(G.dirty)later()}
+function use(r){D=JSON.parse(J(r.d));G={on:1,v:r.v,dirty:0};offer=null;view=null;put_(KEY,D);put_(BK,r.d);put_(GK,G);stamp();redraw()}
+async function push(){if(!fb||!user||!G?.on||!G.dirty||offer)return;if(busy)return later();busy=true;setSt('⟳');
+ const at=rev,start_=J(D);let ok=false;
+ try{const done=await fb.fs.runTransaction(fb.db,async tx=>{const snap=await tx.get(fb.ref);let out=JSON.parse(start_),v=0;
+    if(snap.exists()){const r=read(snap);v=r.v;if(v!==G.v){let base={};try{base=JSON.parse(localStorage.getItem(BK))||{}}catch(e){}out=merge(base,out,r.d)}}
+    if(out.log.length>600)out.log=out.log.slice(-500);
+    const text=J(out);tx.set(fb.ref,{json:text,v:v+1});return {text,v:v+1}});
+  D=merge(JSON.parse(start_),D,JSON.parse(done.text));G.v=done.v;G.dirty=rev!==at?1:0;put_(KEY,D);put_(BK,JSON.parse(done.text));put_(GK,G);stamp();redraw();ok=true}
+ catch(e){fail(e)}
+ busy=false;if(ok){if(latest?.v>G.v)apply_();else if(G.dirty)later()}}
+function joined(useRemote){if(useRemote)return use(offer);G={on:1,v:offer.v,dirty:1};put_(BK,offer.d);put_(GK,G);offer=null;push()}
 // three-way merge: keep what each device changed since the last sync
 function merge(b,l,r){const out={...r},lists=['f','p','e','x','log'];
  for(const k in l)if(!lists.includes(k)&&J(l[k])!==J(b[k]))out[k]=l[k];
@@ -372,27 +401,9 @@ function merge(b,l,r){const out={...r},lists=['f','p','e','x','log'];
   const nums=new Set(out[k].map(o=>o.no));
   (l[k]||[]).forEach(o=>{if(!R.has(o.id)&&!B.has(o.id)){if(k=='p'&&nums.has(o.no))o={...o,no:++no};out[k].push(o)}})}
  out.no=no;return out}
-const redraw=()=>{if(!document.activeElement?.matches?.('input,textarea,select'))draw()};
-function take(d){D=d;put_(KEY,D);redraw()}
-async function sync(){if(!G?.ready)return;if(busy)return later();busy=true;setSt('⟳');
- try{let done=false;for(let n=0;n<3&&!done;n++){const rem=await getRemote();if(!G)break;
-   if(rem&&rem.sha!==G.sha){let base={};try{base=JSON.parse(localStorage.getItem(BK))||{}}catch(e){}
-    const theirs=JSON.parse(J(rem.d));take(G.dirty?merge(base,D,rem.d):rem.d);G.sha=rem.sha;put_(BK,theirs);put_(GK,G)}
-   if(!rem||G.dirty){const at=rev,text=J(D);try{G.sha=await putRemote(text,rem?.sha)}catch(e){if(e==='again')continue;throw e}
-    put_(BK,JSON.parse(text));if(at==rev)G.dirty=0;else later();put_(GK,G)}
-   done=true}
-  if(!done)throw 'again';G.at=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});put_(GK,G);setSt('☁ ✓ '+G.at)}
- catch(e){setSt('⚠ '+syncError(e))}
- busy=false}
-const syncError=e=>e===401?T('تۆکنەکە هەڵەیە یان بەسەرچووە','The token is wrong or expired'):e===403?T('تۆکنەکە مۆڵەتی نییە','The token lacks permission'):e===404?T('ڕیپۆزیتۆری نەدۆزرایەوە','Repository not found'):e==='public'?T('ڕیپۆزیتۆرییەکە دەبێت تایبەت (Private) بێت','The repository must be private'):T('هاوکات نەکرا، ئینتەرنێت بپشکنە','Not synced. Check the internet');
-async function connect(repo,token){G={repo:repo.trim().replace(/^https?:\/\/github\.com\//,'').replace(/(\.git)?\/*$/,''),token:token.trim()};
- try{const info=await need(await gh(''));if(!info.private)throw 'public';const rem=await getRemote();
-  if(rem){offer=rem;put_(GK,G)}else{G.ready=1;G.dirty=1;put_(GK,G);await sync()}return ''}
- catch(e){G=null;return syncError(e)}}
-function joined(useRemote){G.ready=1;G.sha=offer.sha;put_(BK,offer.d);G.dirty=useRemote?0:1;if(useRemote){D=offer.d;put_(KEY,D);view=null}offer=null;put_(GK,G);sync()}
-const syncBox=()=>`<section><h2>${T('هاوکاتکردنی ئامێرەکان','Sync between devices')}</h2>${G?.ready?`<p><b>${h(G.repo)}</b><br>${h(st||'☁')}</p><p class="row">${btn('gnow',T('ئێستا هاوکات بکە','Sync now'),'go')}${arm('goff',T('پچڕاندن','Disconnect this device'))}</p>`
- :offer?`<p>${T('لە GitHub تۆمار هەیە','GitHub already holds records')}: ${offer.d.f.filter(f=>!f.gone).length} ${T('ماڵ','homes')}, ${offer.d.p.length} ${T('پارەدان','payments')}, ${offer.d.e.length} ${T('پرسە','funerals')}</p><p class="row">${arm('gget',T('ئەوانەی GitHub بهێنە بۆ ئەم ئامێرە','Use the GitHub records here'))}${arm('gput',T('GitHub بە ئەم ئامێرە بگۆڕە','Replace GitHub with this device'))}${btn('goff2',T('نەخێر','Cancel'))}</p>`
- :`<p>${T('ناوی ڕیپۆزیتۆرییە تایبەتەکە و تۆکنەکە لە هەر ئامێرێک دابنێ.','Enter your private data repository and token on each device.')}</p>${inp('gr',T('ڕیپۆزیتۆری (ناو/ڕیپۆ)','Repository (username/name)'),'','dir="ltr" autocapitalize="off"')}${inp('gt',T('تۆکن','Token'),'','type="password" dir="ltr" autocomplete="off"')}${btn('gcon',T('بەستنەوە','Connect'),'go')}`}</section>`;
+const syncBox=()=>`<section><h2>${T('هاوکاتکردنی ئامێرەکان','Sync between devices')}</h2>${offer?`<p>${T('لە سەر هێڵ تۆمار هەیە','Records already online')}: ${offer.d.f.filter(f=>!f.gone).length} ${T('ماڵ','homes')}, ${offer.d.p.length} ${T('پارەدان','payments')}, ${offer.d.e.length} ${T('پرسە','funerals')}</p><p class="row">${arm('gget',T('ئەوانەی سەر هێڵ بهێنە بۆ ئەم ئامێرە','Use the online records here'))}${arm('gput',T('سەر هێڵ بە ئەم ئامێرە بگۆڕە','Replace online with this device'))}${btn('goff2',T('نەخێر','Cancel'))}</p>`
+ :user?`<p>${h(st||'☁')}</p><p class="row">${arm('goff',T('چوونەدەرەوە','Sign out'))}</p>`
+ :`${inp('pw',T('وشەی نهێنی خێزان','Family password'),'','type="password" dir="ltr" autocomplete="current-password"')}${btn('gcon',T('چوونەژوورەوە','Sign in'),'go')}${st?`<p class="red">${h(st)}</p>`:''}`}</section>`;
 const bundle=()=>JSON.stringify({...D,prefs:{lang,theme,xl,easy}});
 const readCopy=text=>{try{const x=JSON.parse(String(text).replace(/^\uFEFF/,''));if(!Array.isArray(x.f)||!Array.isArray(x.e)||!x.f.every(f=>f&&f.id&&typeof f.name=='string'))throw 0;const prefs=x.prefs;delete x.prefs;return {d:fix(x),prefs}}catch(e){return null}};
 const dataBox=()=>`<section><h2>${T('هەناردن و هاوردن','Export and import')}</h2><p>${T('یەک فایل بە هەموو شتێکەوە: ماڵ، شوێن، پارەدان، پرسە، پارەی تر و ڕێکخستنەکان. بۆ گواستنەوە بۆ ئامێرێکی تر بەکاری بهێنە.','One file with everything: homes, places, payments, funerals, other money and settings. Use it to move to another device.')}</p>${btn('file',T('هەناردنی هەموو شتێک','Export everything'),'cta')}
@@ -459,7 +470,7 @@ function draw(){apply();if(theme)document.documentElement.dataset.theme=theme;do
  <div class="tiles">${tile('tab:f','f',T('ماڵەکان','Homes'))}${tile('newfam','h',T('زیادکردنی ماڵ','Add home'))}${tile('tab:e','e',T('پرسە','Funeral'))}${easy?'':tile('tab:w','w',T('نامە','Message'))}</div><p>${btn('tab:b','⇅ '+T('هاوکاتکردن، هەناردن و هاوردن','Sync, export and import'))}</p></div>`:'';
  const verse=tab=='e'?`<p class="verse" lang="ar" dir="rtl">﴿ إِنَّا لِلَّهِ وَإِنَّا إِلَيْهِ رَاجِعُونَ ﴾</p>`:'';
  const item=(k,ku,en,x='')=>btn('tab:'+k,icon(ICONS[k])+`<span>${T(ku,en)}</span>`,(tab==k?'on ':'')+x);
- $('app').innerHTML=`<nav class="side ${open?'open':''}"><div class="brand">${sun}</div>${item('h','سەرەتا','Main')}${item('f','ماڵەکان','Homes')}${item('e','پرسە','Funerals')}${easy?'':`${item('r','ڕاپۆرت','Reports')}${item('w','نامە','Messages','x')}${item('c','ڕۆژژمێر','Calendar','x')}${item('m','ڕێکخستن','Settings','x')}${item('i','ڕێنمایی','Guide','x')}${btn('menu',icon(ICONS.menu)+`<span>${T('زیاتر','More')}</span>`,'menu')}`}</nav><div class="shell"><div class="kil"></div><header class="top">${sun}<h1>${title()}</h1>${G?.ready?btn('tab:b',`<span id="st">${h(st||'☁')}</span>`):''}${btn('theme',isDark()?'☀ '+T('ڕووناک','Light'):'☾ '+T('تاریک','Dark'))}<select id="ls" aria-label="Language">${[['ku','کوردی'],['en','English'],['es','Español (Argentina)'],['tr','Türkçe'],['ar','العربية']].map(([k,n])=>`<option value="${k}" ${lang==k?'selected':''}>${n}</option>`).join('')}</select>${btn('simple',easy?T('ڕووکاری تەواو','Full mode'):T('ڕووکاری سادە','Simple mode'),easy?'go':'')}${btn('xl',xl?T('فۆنتی ئاسایی','Normal font'):T('فۆنتی گەورە','Bigger font'))}</header><main>${hero}${tab=='h'&&!doc?backupNote():''}${hint()}${tab=='h'?steps():''}${verse}${page()}</main></div>${msg?`<section id="toast" role="status">${msg}</section>`:''}${ask?popup():''}${edit?editor():''}${sheet?paySheet():''}${conf?confirmBox():''}`;
+ $('app').innerHTML=`<nav class="side ${open?'open':''}"><div class="brand">${sun}</div>${item('h','سەرەتا','Main')}${item('f','ماڵەکان','Homes')}${item('e','پرسە','Funerals')}${easy?'':`${item('r','ڕاپۆرت','Reports')}${item('w','نامە','Messages','x')}${item('c','ڕۆژژمێر','Calendar','x')}${item('m','ڕێکخستن','Settings','x')}${item('i','ڕێنمایی','Guide','x')}${btn('menu',icon(ICONS.menu)+`<span>${T('زیاتر','More')}</span>`,'menu')}`}</nav><div class="shell"><div class="kil"></div><header class="top">${sun}<h1>${title()}</h1>${G?.on||user?btn('tab:b',`<span id="st">${h(st||'☁')}</span>`):''}${btn('theme',isDark()?'☀ '+T('ڕووناک','Light'):'☾ '+T('تاریک','Dark'))}<select id="ls" aria-label="Language">${[['ku','کوردی'],['en','English'],['es','Español (Argentina)'],['tr','Türkçe'],['ar','العربية']].map(([k,n])=>`<option value="${k}" ${lang==k?'selected':''}>${n}</option>`).join('')}</select>${btn('simple',easy?T('ڕووکاری تەواو','Full mode'):T('ڕووکاری سادە','Simple mode'),easy?'go':'')}${btn('xl',xl?T('فۆنتی ئاسایی','Normal font'):T('فۆنتی گەورە','Bigger font'))}</header><main>${tab=='h'&&!doc&&((known&&!user)||offer)?syncBox():''}${hero}${tab=='h'&&!doc?backupNote():''}${hint()}${tab=='h'?steps():''}${verse}${page()}</main></div>${msg?`<section id="toast" role="status">${msg}</section>`:''}${ask?popup():''}${edit?editor():''}${sheet?paySheet():''}${conf?confirmBox():''}`;
  const key=tab+view+doc;if(key!=shown){shown=key;document.querySelector?.('main')?.classList.add('enter')}
  const el=tab=='h'&&$('bal'),to=collected()-spent();if(el){const from=seen;seen=to;if(from!==null&&from!=to&&window.requestAnimationFrame){const t0=performance.now(),step=t=>{const k=Math.min(1,(t-t0)/700);el.innerHTML=iq(Math.round(from+(to-from)*k));if(k<1)requestAnimationFrame(step)};requestAnimationFrame(step)}}
  filter()}
@@ -478,10 +489,10 @@ $('app').onclick=async ev=>{const b=ev.target.closest('[data-a]');if(!b)return;
  if(k!='savee'&&k!='savef')armed='';
  if(k=='ask'){ask=v;return keep()}
  if(k=='nopend'){pend=null;return keep()}
- if(k=='gcon'){if(!$('gr').value.includes('/'))return $('gr').focus();if(!$('gt').value)return $('gt').focus();b.disabled=true;const err=await connect($('gr').value,$('gt').value);if(err){say(err);return keep()}return draw()}
+ if(k=='gcon'){const pw=$('pw').value;if(!pw)return $('pw').focus();b.disabled=true;if(!fb)await startSync();
+  try{if(!fb)throw 'offline';await fb.au.signInWithEmailAndPassword(fb.auth,EMAIL,pw);st=''}catch(e){st='⚠ '+syncError(e)}return draw()}
  if(k=='gget'||k=='gput'){if(offer)joined(k=='gget');return draw()}
- if(k=='goff'||k=='goff2'){G=null;offer=null;st='';try{localStorage.removeItem(GK);localStorage.removeItem(BK)}catch(e){}return draw()}
- if(k=='gnow'){await sync();return draw()}
+ if(k=='goff'||k=='goff2'){G=null;offer=null;try{localStorage.removeItem(GK);localStorage.removeItem(BK)}catch(e){}if(fb)await fb.au.signOut(fb.auth);st='';return draw()}
  if(k=='tab')pend=null;
  if(k=='place'){$('group').value=v;return}
  if(k=='noconf'){conf='';return keep()}
@@ -562,7 +573,6 @@ if(!D.sheet26){D.start='2026-09';SHEET.forEach(([name,months,joined],i)=>{const 
  D.f.push({id,name,phone:'',group:'',members:'',joined:'2026-09-01',old:1});const fee=joined?25000:0;
  if(fee||months)D.p.push({id:'p'+id,no:++D.no,fam:id,months,fee,v:fee+months*10000,date:'2026-09-01',hist:1})});
  D.sheet26=1;try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){}}
-if(G&&!G.ready)G=null;
-draw();sync();
-addEventListener('online',sync);document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});setInterval(()=>{if(!document.hidden)sync()},60000);
+draw();startSync();
+addEventListener('online',()=>{startSync();push()});document.addEventListener('visibilitychange',()=>{if(!document.hidden){startSync();push()}});setInterval(()=>{if(!document.hidden)push()},30000);
 </script>
