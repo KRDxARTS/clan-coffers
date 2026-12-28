@@ -264,7 +264,7 @@ main button:active{transform:scale(.95);filter:brightness(1.12)}
 <script type="text/javascript">(function(){var e=document.getElementById('intro');try{if(sessionStorage.getItem('intro'))return e.remove();sessionStorage.setItem('intro','1')}catch(x){}setTimeout(function(){e.remove()},3200)})()</script>
 <div id="app"></div>
 <script>
-const KEY='clanFund';let FEE=10000,JOIN=25000,FUNERAL=2000000,edit='',sm=0,open=false,rs='s',ff='all',doc='',grp='';let navWas='';
+const KEY='clanFund';let FEE=10000,JOIN=25000,FUNERAL=2000000,edit='',sm=0,open=false,rs='s',ff='all',doc='',grp='';let navWas='';let lk=0,signing=false;
 let easy=0;try{easy=+localStorage.getItem(KEY+'S')||0}catch(e){}
 let conf='',sheet=false,shown='',seen=null,sort='owed',last=null,theme='';try{theme=localStorage.getItem(KEY+'T')||''}catch(e){}
 let D={},lang='ku',tab='h',view=null,armed='',msg='',q='',ask='',xl=0;
@@ -566,9 +566,9 @@ function draw(){apply();if(theme)document.documentElement.dataset.theme=theme;do
  const verse=tab=='e'?`<p class="verse" lang="ar" dir="rtl">﴿ إِنَّا لِلَّهِ وَإِنَّا إِلَيْهِ رَاجِعُونَ ﴾</p>`:'';
  const item=(k,ku,en,x='')=>btn('tab:'+k,icon(ICONS[k])+`<span>${T(ku,en)}</span>`,(tab==k?'on ':'')+x);
  // lock screen: nothing is shown until this device has signed in
- if(offer||(known?!user||!G?.on:!G?.on)){const langs=`<div class="langs">${[['ku','کوردی'],['en','English'],['ar','العربية'],['es','Español'],['tr','Türkçe']].map(([k,n])=>`<button type="button" class="${lang==k?'on':''}" onclick="try{localStorage.setItem('${KEY}L','${k}')}catch(e){}location.reload()">${n}</button>`).join('')}</div>`;
+ if(lk||offer||(known?!user||!G?.on:!G?.on)){const langs=`<div class="langs">${[['ku','کوردی'],['en','English'],['ar','العربية'],['es','Español'],['tr','Türkçe']].map(([k,n])=>`<button type="button" class="${lang==k?'on':''}" onclick="try{localStorage.setItem('${KEY}L','${k}')}catch(e){}location.reload()">${n}</button>`).join('')}</div>`;
   const form=`<div class="pwbox"><input id="pw" type="password" dir="ltr" autocomplete="current-password" placeholder="${T('وشەی نهێنی خێزان','Family password')}" aria-label="${T('وشەی نهێنی خێزان','Family password')}"><button type="button" class="eye" aria-label="Show password" onclick="const p=document.getElementById('pw');p.type=p.type=='password'?'text':'password';this.classList.toggle('open')"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"/></svg></button></div>${btn('gcon',T('چوونەژوورەوە','Sign in')+' <span aria-hidden="true" class="arrow">➜</span>','enterbtn')}${st?`<p class="err" role="alert">${h(st)}</p>`:''}`;
-  $('app').innerHTML=`<div class="kil"></div><div class="gate"><div class="door">${sun}<p class="bism" lang="ar" dir="rtl">بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ</p><h1>${title()}</h1>${offer||user?`<div class="inner">${syncBox()}</div>`:form}</div>${langs}</div>`;return}
+  $('app').innerHTML=`<div class="kil"></div><div class="gate"><div class="door">${sun}<p class="bism" lang="ar" dir="rtl">بِسْمِ ٱللَّهِ ٱلرَّحْمَٰنِ ٱلرَّحِيمِ</p><h1>${title()}</h1>${!lk&&(offer||user)?`<div class="inner">${syncBox()}</div>`:form}</div>${langs}</div>`;return}
  $('app').innerHTML=`<nav class="side ${open?'open':''} ${navWas!==tab+open?(navWas=tab+open,'fresh'):''}"><div class="brand">${sun}</div>${item('h','سەرەتا','Main')}${item('f','ماڵەکان','Homes')}${item('e','پرسە','Funerals')}${easy?'':`${item('r','ڕاپۆرت','Reports')}<div class="extra">${item('w','نامە','Messages','x')}${item('c','ڕۆژژمێر','Calendar','x')}${item('m','ڕێکخستن','Settings','x')}${item('i','ڕێنمایی','Guide','x')}</div>${btn('menu',icon(ICONS.menu)+`<span>${T('زیاتر','More')}</span>`,(open||'wcmi'.includes(tab)?'menu on':'menu'))}`}</nav><div class="shell"><div class="kil"></div><header class="top">${sun}<h1>${title()}</h1>${G?.on||user?btn('tab:b',`<span id="st">${h(st||'☁')}</span>`):''}${btn('theme',isDark()?'☀ '+T('ڕووناک','Light'):'☾ '+T('تاریک','Dark'))}<select id="ls" aria-label="Language">${[['ku','کوردی'],['en','English'],['es','Español (Argentina)'],['tr','Türkçe'],['ar','العربية']].map(([k,n])=>`<option value="${k}" ${lang==k?'selected':''}>${n}</option>`).join('')}</select>${btn('simple',easy?T('ڕووکاری تەواو','Full mode'):T('ڕووکاری سادە','Simple mode'),easy?'go':'')}${btn('xl',xl?T('فۆنتی ئاسایی','Normal font'):T('فۆنتی گەورە','Bigger font'))}</header><main><div id="net" class="net" role="status" ${netText()?'':'hidden'}>${h(netText())}</div>${tab=='h'&&!doc&&!who?nameBox():''}${tab=='b'?nameBox():''}${tab=='h'&&!doc&&((known&&!user)||offer)?syncBox():''}${hero}${tab=='h'&&!doc?backupNote():''}${hint()}${tab=='h'?steps():''}${verse}${page()}</main></div>${msg?`<section id="toast" role="status">${msg}</section>`:''}${ask?popup():''}${edit?editor():''}${sheet?paySheet():''}${conf?confirmBox():''}`;
  const key=tab+view+doc;if(key!=shown){shown=key;document.querySelector?.('main')?.classList.add('enter')}
  const el=tab=='h'&&$('bal'),to=collected()-spent();if(el){const from=seen;seen=to;if(from!==null&&from!=to&&window.requestAnimationFrame){const t0=performance.now(),step=t=>{const k=Math.min(1,(t-t0)/700);el.innerHTML=iq(Math.round(from+(to-from)*k));if(k<1)requestAnimationFrame(step)};requestAnimationFrame(step)}}
@@ -590,7 +590,7 @@ $('app').onclick=async ev=>{const b=ev.target.closest('[data-a]');if(!b)return;
  if(k=='setname'){const x=$('nm').value.trim();if(!x)return $('nm').focus();who=x;try{localStorage.setItem(KEY+'N',x)}catch(e){}msg='';return draw()}
  if(k=='nopend'){pend=null;return keep()}
  if(k=='gcon'){const pw=$('pw').value;if(!pw)return $('pw').focus();b.disabled=true;if(!fb)await startSync();
-  try{if(!fb)throw 'offline';await fb.au.signInWithEmailAndPassword(fb.auth,EMAIL,pw);st=''}catch(e){st='⚠ '+syncError(e)}return draw()}
+  try{if(!fb)throw 'offline';signing=true;await fb.au.signInWithEmailAndPassword(fb.auth,EMAIL,pw);st='';lk=0;touch();try{localStorage.removeItem(KEY+'X')}catch(e){}}catch(e){st='⚠ '+syncError(e)}signing=false;return draw()}
  if(k=='gget'||k=='gput'){if(offer)joined(k=='gget');return draw()}
  if(k=='goff'||k=='goff2'){G=null;offer=null;try{localStorage.removeItem(GK);localStorage.removeItem(BK)}catch(e){}if(fb)await fb.au.signOut(fb.auth);st='';return draw()}
  if(k=='tab'){pend=null;open=false;scrollTo(0,0)}
@@ -680,6 +680,16 @@ $('app').addEventListener('touchend',e=>{if(sx===null||view||doc)return;const t=
  const list=easy?['h','f','e']:['h','f','e','r'],i=list.indexOf(tab);if(i<0)return;
  const next=list[i+((dx>0)==(getComputedStyle(document.body).direction=='rtl')?1:-1)];if(next)document.querySelector('.side [data-a="tab:'+next+'"]')?.click()},{passive:true});
 $('app').addEventListener('keydown',e=>{if(e.key=='Enter'&&e.target.id=='pw')document.querySelector('[data-a="gcon"]')?.click()});
+// lock after 30 minutes without use; unsent changes stay on the device
+try{lk=+localStorage.getItem(KEY+'X')||0}catch(e){}
+const LIMIT=30*60*1000,used=()=>{try{return +localStorage.getItem(KEY+'A')||0}catch(e){return 0}},touch=()=>{try{localStorage.setItem(KEY+'A',Date.now())}catch(e){}};
+async function checkIdle(){if(signing)return;
+ if(!lk){if(!G?.on)return;if(!used())return touch();if(Date.now()-used()<=LIMIT)return;
+  lk=1;try{localStorage.setItem(KEY+'X',1)}catch(e){}open=false;ask=edit=msg='';sheet=false;draw()}
+ if(fb&&user){await push();if(lk&&!signing&&!busy)await fb.au.signOut(fb.auth)}}
+['pointerdown','keydown','input'].forEach(n=>document.addEventListener(n,()=>{checkIdle();if(!lk)touch()},true));
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkIdle()});setInterval(checkIdle,15000);
+checkIdle();
 draw();startSync();
 addEventListener('offline',paintNet);addEventListener('online',()=>{paintNet();startSync();push()});document.addEventListener('visibilitychange',()=>{if(!document.hidden){startSync();push()}});setInterval(()=>{if(!document.hidden)push()},30000);
 </script>
