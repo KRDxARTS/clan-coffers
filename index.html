@@ -209,7 +209,7 @@ const old=f=>D.e.filter(e=>e.m&&e.m.some(m=>m.id==f.id&&!m.p));
 const collected=()=>sum(D.p,p=>p.v)+sum(D.e,e=>e.m?e.m.filter(m=>m.p).length*e.share:0)+sum(D.x,x=>x.v);
 const spent=()=>sum(D.e,e=>e.cost);
 const fam=id=>D.f.find(f=>f.id==id)||{name:'?'};
-const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){msg=T('پاشەکەوت نەکرا!','Could not save!')}};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){msg=T('پاشەکەوت نەکرا!','Could not save!')}changed()};
 const btn=(a,l,c='')=>`<button class="${c}" data-a="${a}">${l}</button>`;
 const arm=(a,l)=>btn(a,armed==a?T('دڵنیایت؟ دووبارە دابگرە','Sure? Tap again'):l,'red');
 const inp=(id,l,v='',x='')=>`<label>${l}<input id="${id}" value="${h(v)}" ${x}></label>`;
@@ -348,6 +348,51 @@ function famPage(f){const y=Math.floor(now()/12),a=base(f)+1,end=f.gone?mi(f.end
 const editor=()=>{const[t,i]=edit.split(':'),o=D[t].find(x=>x.id==i);if(!o)return '';const n='inputmode="numeric"';
  return `<div class="veil"><section role="dialog" aria-modal="true"><h2>${T('دەستکاری تۆمار','Edit record')}</h2>${t=='e'?inp('e1',T('ناوی کۆچکردوو','Name of the deceased'),o.dead):t=='x'?inp('e1',T('تێبینی','Note'),o.note):inp('e1',T('ژمارەی مانگ','Number of months'),o.months,n)}${inp('e2',T('بڕ (دینار)','Amount (IQD)'),t=='e'?o.cost:o.v,n)}${inp('e3',T('بەروار','Date'),o.date,'type="date"')}<div class="row">${btn('saveedit',T('تۆمارکردن','Save'),'go')}${btn('close',T('نەخێر','Cancel'))}</div></section></div>`};
 let pend=null;
+// sync: records live in fund.json in a private GitHub repository; the token stays on this device only
+const GK=KEY+'G',BK=KEY+'B',J=JSON.stringify;
+let G=null,rev=0,busy=false,st='',offer=null,later_;try{G=JSON.parse(localStorage.getItem(GK))}catch(e){}
+const put_=(k,v)=>{try{localStorage.setItem(k,J(v))}catch(e){}};
+const setSt=t=>{st=t;const el=$('st');if(el)el.textContent=t};
+function later(){clearTimeout(later_);later_=setTimeout(sync,1500)}
+function changed(){rev++;if(G?.ready){G.dirty=1;put_(GK,G);later()}}
+const gh=async(path,o={})=>{const r=await fetch('https://api.github.com/repos/'+G.repo+path,{...o,cache:'no-store',headers:{Authorization:'Bearer '+G.token,Accept:'application/vnd.github+json'}});return r};
+const need=r=>{if(!r.ok)throw r.status;return r.json()};
+async function getRemote(){const r=await gh('/contents/fund.json');if(r.status==404)return null;const j=await need(r);
+ let c=j.content;if(j.encoding!='base64')c=(await need(await gh('/git/blobs/'+j.sha))).content;
+ const y=readCopy(new TextDecoder().decode(Uint8Array.from(atob(c.replace(/\s/g,'')),x=>x.charCodeAt(0))));if(!y)throw 'bad';return {d:y.d,sha:j.sha}}
+async function putRemote(text,sha){let bin='';new TextEncoder().encode(text).forEach(b=>bin+=String.fromCharCode(b));
+ const r=await gh('/contents/fund.json',{method:'PUT',body:J({message:'Update fund records',content:btoa(bin),sha})});
+ if(r.status==409||r.status==422)throw 'again';return (await need(r)).content.sha}
+// three-way merge: keep what each device changed since the last sync
+function merge(b,l,r){const out={...r},lists=['f','p','e','x','log'];
+ for(const k in l)if(!lists.includes(k)&&J(l[k])!==J(b[k]))out[k]=l[k];
+ let no=Math.max(r.no||0,l.no||0);
+ for(const k of lists){const map=a=>new Map((a||[]).map(o=>[o.id,o])),B=map(b[k]),L=map(l[k]),R=map(r[k]);
+  out[k]=(r[k]||[]).filter(o=>!(B.has(o.id)&&!L.has(o.id))).map(o=>L.has(o.id)&&J(L.get(o.id))!==J(B.get(o.id))?L.get(o.id):o);
+  const nums=new Set(out[k].map(o=>o.no));
+  (l[k]||[]).forEach(o=>{if(!R.has(o.id)&&!B.has(o.id)){if(k=='p'&&nums.has(o.no))o={...o,no:++no};out[k].push(o)}})}
+ out.no=no;return out}
+const redraw=()=>{if(!document.activeElement?.matches?.('input,textarea,select'))draw()};
+function take(d){D=d;put_(KEY,D);redraw()}
+async function sync(){if(!G?.ready)return;if(busy)return later();busy=true;setSt('⟳');
+ try{let done=false;for(let n=0;n<3&&!done;n++){const rem=await getRemote();if(!G)break;
+   if(rem&&rem.sha!==G.sha){let base={};try{base=JSON.parse(localStorage.getItem(BK))||{}}catch(e){}
+    const theirs=JSON.parse(J(rem.d));take(G.dirty?merge(base,D,rem.d):rem.d);G.sha=rem.sha;put_(BK,theirs);put_(GK,G)}
+   if(!rem||G.dirty){const at=rev,text=J(D);try{G.sha=await putRemote(text,rem?.sha)}catch(e){if(e==='again')continue;throw e}
+    put_(BK,JSON.parse(text));if(at==rev)G.dirty=0;else later();put_(GK,G)}
+   done=true}
+  if(!done)throw 'again';G.at=new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});put_(GK,G);setSt('☁ ✓ '+G.at)}
+ catch(e){setSt('⚠ '+syncError(e))}
+ busy=false}
+const syncError=e=>e===401?T('تۆکنەکە هەڵەیە یان بەسەرچووە','The token is wrong or expired'):e===403?T('تۆکنەکە مۆڵەتی نییە','The token lacks permission'):e===404?T('ڕیپۆزیتۆری نەدۆزرایەوە','Repository not found'):e==='public'?T('ڕیپۆزیتۆرییەکە دەبێت تایبەت (Private) بێت','The repository must be private'):T('هاوکات نەکرا، ئینتەرنێت بپشکنە','Not synced. Check the internet');
+async function connect(repo,token){G={repo:repo.trim().replace(/^https?:\/\/github\.com\//,'').replace(/(\.git)?\/*$/,''),token:token.trim()};
+ try{const info=await need(await gh(''));if(!info.private)throw 'public';const rem=await getRemote();
+  if(rem){offer=rem;put_(GK,G)}else{G.ready=1;G.dirty=1;put_(GK,G);await sync()}return ''}
+ catch(e){G=null;return syncError(e)}}
+function joined(useRemote){G.ready=1;G.sha=offer.sha;put_(BK,offer.d);G.dirty=useRemote?0:1;if(useRemote){D=offer.d;put_(KEY,D);view=null}offer=null;put_(GK,G);sync()}
+const syncBox=()=>`<section><h2>${T('هاوکاتکردنی ئامێرەکان','Sync between devices')}</h2>${G?.ready?`<p><b>${h(G.repo)}</b><br>${h(st||'☁')}</p><p class="row">${btn('gnow',T('ئێستا هاوکات بکە','Sync now'),'go')}${arm('goff',T('پچڕاندن','Disconnect this device'))}</p>`
+ :offer?`<p>${T('لە GitHub تۆمار هەیە','GitHub already holds records')}: ${offer.d.f.filter(f=>!f.gone).length} ${T('ماڵ','homes')}, ${offer.d.p.length} ${T('پارەدان','payments')}, ${offer.d.e.length} ${T('پرسە','funerals')}</p><p class="row">${arm('gget',T('ئەوانەی GitHub بهێنە بۆ ئەم ئامێرە','Use the GitHub records here'))}${arm('gput',T('GitHub بە ئەم ئامێرە بگۆڕە','Replace GitHub with this device'))}${btn('goff2',T('نەخێر','Cancel'))}</p>`
+ :`<p>${T('ناوی ڕیپۆزیتۆرییە تایبەتەکە و تۆکنەکە لە هەر ئامێرێک دابنێ.','Enter your private data repository and token on each device.')}</p>${inp('gr',T('ڕیپۆزیتۆری (ناو/ڕیپۆ)','Repository (username/name)'),'','dir="ltr" autocapitalize="off"')}${inp('gt',T('تۆکن','Token'),'','type="password" dir="ltr" autocomplete="off"')}${btn('gcon',T('بەستنەوە','Connect'),'go')}`}</section>`;
 const bundle=()=>JSON.stringify({...D,prefs:{lang,theme,xl,easy}});
 const readCopy=text=>{try{const x=JSON.parse(String(text).replace(/^\uFEFF/,''));if(!Array.isArray(x.f)||!Array.isArray(x.e)||!x.f.every(f=>f&&f.id&&typeof f.name=='string'))throw 0;const prefs=x.prefs;delete x.prefs;return {d:fix(x),prefs}}catch(e){return null}};
 const dataBox=()=>`<section><h2>${T('هەناردن و هاوردن','Export and import')}</h2><p>${T('یەک فایل بە هەموو شتێکەوە: ماڵ، شوێن، پارەدان، پرسە، پارەی تر و ڕێکخستنەکان. بۆ گواستنەوە بۆ ئامێرێکی تر بەکاری بهێنە.','One file with everything: homes, places, payments, funerals, other money and settings. Use it to move to another device.')}</p>${btn('file',T('هەناردنی هەموو شتێک','Export everything'),'cta')}
@@ -375,8 +420,8 @@ function page(){if(doc)return docView();if(tab=='i')return help();if(tab=='r')re
  if(tab=='c')return calendar();
  if(tab=='e')return `<section><h2>${T('تۆمارکردنی پرسە','Record a funeral')}</h2>${inp('dead',T('ناوی کۆچکردوو','Name of the deceased'))}<label>${T('گەورەی ماڵ','Head of home')}<input id="who" list="fl" autocomplete="off"></label><datalist id="fl">${act.map(f=>`<option value="${h(f.name)}">`).join('')}</datalist>${inp('date',T('بەروار','Date'),today(),'type="date"')}<p><b>${T('لە سندوق دەردەچێت','Taken from the fund')}: ${iq(FUNERAL)}</b></p>${btn('savee',armed=='savee'?T('دووبارە دابگرە بۆ تۆمارکردن','Tap again to record'):T('تۆمارکردن','Record'),'go')}</section>
  <section><h2>${T('پرسەکان','Funerals')}</h2>${[...D.e].reverse().map(e=>`<div class="line fun"><span><b>${h(e.dead)}</b><br>${T('گەورەی ماڵ','Head of home')}: ${h(fam(e.fam).name)}<br>${e.date}<br>${iq(e.cost)}</span>${btn('doc:e:'+e.id,T('پسوولە','Receipt'))}${btn('edit:e:'+e.id,T('دەستکاری','Edit'))}${arm('dele:'+e.id,T('سڕینەوە','Delete'))}</div>`).join('')||T('هیچ نییە','None yet')}</section>`;
- if(tab=='b')return dataBox();
- return `${dataBox()}<section><h2>${T('ڕێکخستنەکان','Settings')}</h2>${inp('sname',T('ناوی سندوق','Fund name'),D.set?.name||'')}${inp('sfee',T('مانگانەی هەر ماڵێک (دینار)','Monthly fee (IQD)'),FEE,'inputmode="numeric"')}${inp('sjoin',T('پارەی ئەندامێتی (دینار)','Joining fee (IQD)'),JOIN,'inputmode="numeric"')}${inp('sfun',T('پارەی هەر پرسەیەک (دینار)','Amount per funeral (IQD)'),FUNERAL,'inputmode="numeric"')}${btn('set',T('تۆمارکردن','Save settings'),'go')}</section>
+ if(tab=='b')return syncBox()+dataBox();
+ return `${syncBox()}${dataBox()}<section><h2>${T('ڕێکخستنەکان','Settings')}</h2>${inp('sname',T('ناوی سندوق','Fund name'),D.set?.name||'')}${inp('sfee',T('مانگانەی هەر ماڵێک (دینار)','Monthly fee (IQD)'),FEE,'inputmode="numeric"')}${inp('sjoin',T('پارەی ئەندامێتی (دینار)','Joining fee (IQD)'),JOIN,'inputmode="numeric"')}${inp('sfun',T('پارەی هەر پرسەیەک (دینار)','Amount per funeral (IQD)'),FUNERAL,'inputmode="numeric"')}${btn('set',T('تۆمارکردن','Save settings'),'go')}</section>
  <section><h2>${T('پارەی تر (بەخشین، پاشەکەوتی پێشوو)','Other money (donations, old savings)')}</h2>${inp('amt',T('بڕ','Amount'),'','inputmode="numeric"')}${inp('note',T('تێبینی','Note'))}${btn('addx',T('زیادکردن','Add'),'go')}${D.x.map(x=>`<div class="line"><span>${h(x.note)}<br>${iq(x.v)}</span>${btn('edit:x:'+x.id,T('دەستکاری','Edit'))}${arm('delx:'+x.id,T('سڕینەوە','Delete'))}</div>`).join('')}</section>
  <section><h2>${T('یاسا','Rule')}</h2>${inp('grace',T('چەند مانگ قەرز ڕێگەپێدراوە پێش ئاگادارکردنەوە','Months behind allowed before a warning'),D.grace,'inputmode="numeric"')}${inp('wait',T('ماوەی چاوەڕوانی ماڵی نوێ (مانگ)','Waiting months for a new home'),D.wait,'inputmode="numeric"')}${btn('grace',T('تۆمارکردن','Save'))}</section>
  <section><h2>${T('مێژووی گۆڕانکارییەکان','Change history')}</h2>${D.log.slice(-200).reverse().map(l=>`<div class="line"><span><small><bdi>${l.at}</bdi></small><br>${h(T(l.k,l.e))}</span></div>`).join('')||T('هیچ نییە','None yet')}</section>`}
@@ -411,10 +456,10 @@ function draw(){apply();if(theme)document.documentElement.dataset.theme=theme;do
  <div class="ring" style="--p:${pc}"><b>${pc}%</b></div><p><bdi dir="ltr">${done} / ${act.length}</bdi> ${T('ماڵ ئەم مانگە داویانە','homes paid this month')}</p>
  <div class="stats"><span>${T('ماڵەکان','Homes')}<b>${act.length}</b></span><span>${T('ئەم مانگە کۆکراوە','Collected this month')}<b>${iq(month)}</b></span><span>${T('خەرجی پرسە','Spent on funerals')}<b>${iq(spent())}</b></span></div></div>
  <button class="cta" data-a="${D.start&&act.length?'sheet':act.length?'tab:c':'newfam'}">＋ ${act.length?T('تۆمارکردنی پارەدان','Record payment'):T('زیادکردنی ماڵ','Add home')}</button>
- <div class="tiles">${tile('tab:f','f',T('ماڵەکان','Homes'))}${tile('newfam','h',T('زیادکردنی ماڵ','Add home'))}${tile('tab:e','e',T('پرسە','Funeral'))}${easy?'':tile('tab:w','w',T('نامە','Message'))}</div><p>${btn('tab:b','⇅ '+T('هەناردن و هاوردن','Export and import'))}</p></div>`:'';
+ <div class="tiles">${tile('tab:f','f',T('ماڵەکان','Homes'))}${tile('newfam','h',T('زیادکردنی ماڵ','Add home'))}${tile('tab:e','e',T('پرسە','Funeral'))}${easy?'':tile('tab:w','w',T('نامە','Message'))}</div><p>${btn('tab:b','⇅ '+T('هاوکاتکردن، هەناردن و هاوردن','Sync, export and import'))}</p></div>`:'';
  const verse=tab=='e'?`<p class="verse" lang="ar" dir="rtl">﴿ إِنَّا لِلَّهِ وَإِنَّا إِلَيْهِ رَاجِعُونَ ﴾</p>`:'';
  const item=(k,ku,en,x='')=>btn('tab:'+k,icon(ICONS[k])+`<span>${T(ku,en)}</span>`,(tab==k?'on ':'')+x);
- $('app').innerHTML=`<nav class="side ${open?'open':''}"><div class="brand">${sun}</div>${item('h','سەرەتا','Main')}${item('f','ماڵەکان','Homes')}${item('e','پرسە','Funerals')}${easy?'':`${item('r','ڕاپۆرت','Reports')}${item('w','نامە','Messages','x')}${item('c','ڕۆژژمێر','Calendar','x')}${item('m','ڕێکخستن','Settings','x')}${item('i','ڕێنمایی','Guide','x')}${btn('menu',icon(ICONS.menu)+`<span>${T('زیاتر','More')}</span>`,'menu')}`}</nav><div class="shell"><div class="kil"></div><header class="top">${sun}<h1>${title()}</h1>${btn('theme',isDark()?'☀ '+T('ڕووناک','Light'):'☾ '+T('تاریک','Dark'))}<select id="ls" aria-label="Language">${[['ku','کوردی'],['en','English'],['es','Español (Argentina)'],['tr','Türkçe'],['ar','العربية']].map(([k,n])=>`<option value="${k}" ${lang==k?'selected':''}>${n}</option>`).join('')}</select>${btn('simple',easy?T('ڕووکاری تەواو','Full mode'):T('ڕووکاری سادە','Simple mode'),easy?'go':'')}${btn('xl',xl?T('فۆنتی ئاسایی','Normal font'):T('فۆنتی گەورە','Bigger font'))}</header><main>${hero}${tab=='h'&&!doc?backupNote():''}${hint()}${tab=='h'?steps():''}${verse}${page()}</main></div>${msg?`<section id="toast" role="status">${msg}</section>`:''}${ask?popup():''}${edit?editor():''}${sheet?paySheet():''}${conf?confirmBox():''}`;
+ $('app').innerHTML=`<nav class="side ${open?'open':''}"><div class="brand">${sun}</div>${item('h','سەرەتا','Main')}${item('f','ماڵەکان','Homes')}${item('e','پرسە','Funerals')}${easy?'':`${item('r','ڕاپۆرت','Reports')}${item('w','نامە','Messages','x')}${item('c','ڕۆژژمێر','Calendar','x')}${item('m','ڕێکخستن','Settings','x')}${item('i','ڕێنمایی','Guide','x')}${btn('menu',icon(ICONS.menu)+`<span>${T('زیاتر','More')}</span>`,'menu')}`}</nav><div class="shell"><div class="kil"></div><header class="top">${sun}<h1>${title()}</h1>${G?.ready?btn('tab:b',`<span id="st">${h(st||'☁')}</span>`):''}${btn('theme',isDark()?'☀ '+T('ڕووناک','Light'):'☾ '+T('تاریک','Dark'))}<select id="ls" aria-label="Language">${[['ku','کوردی'],['en','English'],['es','Español (Argentina)'],['tr','Türkçe'],['ar','العربية']].map(([k,n])=>`<option value="${k}" ${lang==k?'selected':''}>${n}</option>`).join('')}</select>${btn('simple',easy?T('ڕووکاری تەواو','Full mode'):T('ڕووکاری سادە','Simple mode'),easy?'go':'')}${btn('xl',xl?T('فۆنتی ئاسایی','Normal font'):T('فۆنتی گەورە','Bigger font'))}</header><main>${hero}${tab=='h'&&!doc?backupNote():''}${hint()}${tab=='h'?steps():''}${verse}${page()}</main></div>${msg?`<section id="toast" role="status">${msg}</section>`:''}${ask?popup():''}${edit?editor():''}${sheet?paySheet():''}${conf?confirmBox():''}`;
  const key=tab+view+doc;if(key!=shown){shown=key;document.querySelector?.('main')?.classList.add('enter')}
  const el=tab=='h'&&$('bal'),to=collected()-spent();if(el){const from=seen;seen=to;if(from!==null&&from!=to&&window.requestAnimationFrame){const t0=performance.now(),step=t=>{const k=Math.min(1,(t-t0)/700);el.innerHTML=iq(Math.round(from+(to-from)*k));if(k<1)requestAnimationFrame(step)};requestAnimationFrame(step)}}
  filter()}
@@ -429,10 +474,14 @@ $('app').onclick=async ev=>{const b=ev.target.closest('[data-a]');if(!b)return;
  const keep=()=>{draw();vals.forEach(([i,x])=>$(i)&&($(i).value=x))};
  const say=t=>{msg=t;clearTimeout(timer);timer=setTimeout(()=>{msg='';$('toast')?.remove()},8000)};
  const undoable=(t,u)=>{last=u;sheet=false;const p=D.p.find(x=>x.id==u.p);say(t+btn('undo','↩ '+T('گەڕاندنەوە','Undo'))+(p?' '+receipt(fam(p.fam),p):''));if(p){clearTimeout(timer);timer=setTimeout(()=>{msg='';$('toast')?.remove()},20000)}};
- if(/^del|^rest/.test(k)&&armed!=a){armed=a;return keep()}
+ if(/^(del|rest|gget|gput|goff$)/.test(k)&&armed!=a){armed=a;return keep()}
  if(k!='savee'&&k!='savef')armed='';
  if(k=='ask'){ask=v;return keep()}
  if(k=='nopend'){pend=null;return keep()}
+ if(k=='gcon'){if(!$('gr').value.includes('/'))return $('gr').focus();if(!$('gt').value)return $('gt').focus();b.disabled=true;const err=await connect($('gr').value,$('gt').value);if(err){say(err);return keep()}return draw()}
+ if(k=='gget'||k=='gput'){if(offer)joined(k=='gget');return draw()}
+ if(k=='goff'||k=='goff2'){G=null;offer=null;st='';try{localStorage.removeItem(GK);localStorage.removeItem(BK)}catch(e){}return draw()}
+ if(k=='gnow'){await sync();return draw()}
  if(k=='tab')pend=null;
  if(k=='place'){$('group').value=v;return}
  if(k=='noconf'){conf='';return keep()}
@@ -513,5 +562,7 @@ if(!D.sheet26){D.start='2026-09';SHEET.forEach(([name,months,joined],i)=>{const 
  D.f.push({id,name,phone:'',group:'',members:'',joined:'2026-09-01',old:1});const fee=joined?25000:0;
  if(fee||months)D.p.push({id:'p'+id,no:++D.no,fam:id,months,fee,v:fee+months*10000,date:'2026-09-01',hist:1})});
  D.sheet26=1;try{localStorage.setItem(KEY,JSON.stringify(D))}catch(e){}}
-draw();
+if(G&&!G.ready)G=null;
+draw();sync();
+addEventListener('online',sync);document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});setInterval(()=>{if(!document.hidden)sync()},60000);
 </script>
