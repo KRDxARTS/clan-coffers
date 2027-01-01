@@ -508,12 +508,14 @@ const iq=v=>'<bdi dir="ltr">'+v.toLocaleString('en-US')+' IQD</bdi>';
 const sum=(a,f)=>a.reduce((t,y)=>t+f(y),0);
 const paid=f=>sum(D.p.filter(p=>p.fam==f.id),p=>p.months);
 const start=()=>mi('2026-09'),months=()=>D.start?Math.max(0,now()-start()):0;
+// the last month whose fee is owed: a month counts only once its last day arrives
+const due=()=>{const d=new Date();return now()-(d.getDate()<new Date(d.getFullYear(),d.getMonth()+1,0).getDate()?1:0)};
 // the joining fee covers the joining month; monthly fees count from the month after
 const base=f=>f.old?start():Math.max(start(),mi((f.joined||today()).slice(0,7)));
 const feeDue=f=>D.p.some(p=>p.fam==f.id&&p.fee)?0:JOIN;
 const owed=f=>behind(f)*FEE+(f.gone?0:feeDue(f));
 const through=f=>base(f)+paid(f);
-const behind=f=>Math.max(0,(f.gone?mi(f.end):now())-through(f));
+const behind=f=>Math.max(0,Math.min(f.gone?mi(f.end):due(),due())-through(f));
 const old=f=>D.e.filter(e=>e.m&&e.m.some(m=>m.id==f.id&&!m.p));
 const collected=()=>sum(D.p,p=>p.v)+sum(D.e,e=>e.m?e.m.filter(m=>m.p).length*e.share:0)+sum(D.x,x=>x.v);
 const spent=()=>sum(D.e,e=>e.cost);
@@ -601,7 +603,7 @@ const messages=()=>{const all=audience(),list=all.filter(f=>intl(f.phone)),lost=
  const step=(n,t,b)=>`<section class="mstep"><h2><i>${n}</i>${t}</h2>${b}</section>`;
  return step(1,T('نامەکە','The message'),`<div class="subs">${TPL.map((t,i)=>btn('mtpl:'+i,T(t[0],t[1]))).join('')}</div><textarea id="wmsg" rows="5" dir="auto" placeholder="${T('نامەکەت لێرە بنووسە','Write your message here')}">${h(D.msg||'')}</textarea><p class="note">${T('{name} دەبێتە ناوی ماڵ و {owed} دەبێتە بڕی قەرز.','{name} becomes the home name and {owed} the amount owed.')}</p>${btn('mcopy',T('کۆپی بۆ گرووپی واتساپ','Copy for a group chat'))}`)
  +step(2,T('بۆ کێ؟','Who gets it?'),`<div class="subs">${[['all','هەمووان','Everyone'],['owe','قەرزارەکان','Owing'],['ok','قەرزیان نییە','Paid up']].map(k=>btn('mw:'+k[0],T(k[1],k[2]),mw==k[0]?'go':'')).join('')}</div>${groups().length?`<div class="subs">${btn('mg:',T('هەموو شوێنەکان','All places'),mg?'':'go')}${groups().map(g=>btn('mg:'+h(g),h(g),mg==g?'go':'')).join('')}</div>`:''}`)
- +step(3,T('ناردن','Send'),`<p><b><bdi>${done} / ${list.length}</bdi></b> ${T('نێردرا','sent')}</p><div class="prog"><i style="width:${list.length?done/list.length*100:0}%"></i></div>${list.length?nextBox(list):''}${done?btn('mreset',T('لە سەرەتاوە','Start over')):''}<div class="cards">${list.map(f=>`<div class="card send"><i>${h(f.name.trim().charAt(0))}</i><span>${h(f.name)}<small>${owed(f)?iq(owed(f)):'✓'}</small></span><a class="btn wa" data-s="${f.id}" target="_blank" rel="noopener" href="#">${sent.has(String(f.id))?'✓ ':''}WhatsApp</a></div>`).join('')}</div>${lost.length?`<details><summary>${T('بێ ژمارەی مۆبایل','No phone number')} (${lost.length})</summary><p>${T('ناوێک دابگرە بۆ زیادکردنی ژمارە.','Tap a name to add a number.')}</p><div class="subs wrap">${lost.map(f=>btn('open:'+f.id,h(f.name))).join('')}</div></details>`:''}`)};
+ +step(3,T('ناردن','Send'),`<p><b><bdi>${done} / ${list.length}</bdi></b> ${T('نێردرا','sent')}</p><div class="prog"><i style="width:${list.length?done/list.length*100:0}%"></i></div>${list.length?nextBox(list):''}${done?btn('mreset',T('لە سەرەتاوە','Start over')):''}<div class="cards">${list.map(f=>`<div class="card send"><i>${h(initial(f.name))}</i><span>${h(f.name)}<small>${owed(f)?iq(owed(f)):'✓'}</small></span><a class="btn wa" data-s="${f.id}" target="_blank" rel="noopener" href="#">${sent.has(String(f.id))?'✓ ':''}WhatsApp</a></div>`).join('')}</div>${lost.length?`<details><summary>${T('بێ ژمارەی مۆبایل','No phone number')} (${lost.length})</summary><p>${T('ناوێک دابگرە بۆ زیادکردنی ژمارە.','Tap a name to add a number.')}</p><div class="subs wrap">${lost.map(f=>btn('open:'+f.id,h(f.name))).join('')}</div></details>`:''}`)};
 $('app').addEventListener('click',e=>{const a=e.target.closest('a[data-s]');if(!a)return;const f=fam(a.dataset.s);
  if(!(D.msg||'').trim()){e.preventDefault();return $('wmsg').focus()}
  a.href='https://wa.me/'+intl(f.phone)+'?text='+encodeURIComponent(fill(f));if(!sent.has(a.dataset.s)){sent.add(a.dataset.s);a.textContent='✓ WhatsApp';setTimeout(draw,600)}});
@@ -612,7 +614,9 @@ const list=a=>{const by=(x,y)=>x.name.localeCompare(y.name,'ckb');
  let g;return a.map(f=>{let t='';if(sort=='group'&&(f.group||'')!==g){g=f.group||'';t=`<h2 data-n="">${g?h(g):T('بێ شوێن','No place')}</h2>`}return t+mini(f)}).join('')};
 const payAll=f=>owed(f)?btn('payall:'+f.id,T('دانی هەموو قەرزەکە','Pay everything owed')+': '+iq(owed(f)),'go'):'';
 const receipt=(f,p)=>wa(f,`${D.set?.name||T('سندوقی پرسەی عەشیرەت','Clan Funeral Fund')}\n${T('پسوولە','Receipt')} #${p.no}\n${f.name}\n${p.date}\n${p.v} IQD (${[p.months?p.months+' '+T('مانگ','months'):'',p.fee?T('ئەندامێتی','joining fee'):''].filter(Boolean).join(' + ')})`,T('ناردنی پسوولە','Send receipt'));
-const mini=f=>`<div class="mr ${paidNow(f)?'ok':'no'}" data-n="${h(f.name.toLowerCase())}">${btn('open:'+f.id,`<i aria-hidden="true">${h(f.name.trim().charAt(0))}</i><span>${h(f.name)}</span>${f.group?`<small>${h(f.group)}</small>`:''}<em>${paidNow(f)?'✓ '+T('دراوە','Paid'):'✗ '+T('نەدراوە','Not paid')}</em><b>${owed(f)?iq(owed(f)):'—'}</b>`,'mini')}<button class="go plus" data-a="pay:${f.id}:1" aria-label="${T('پارەی یەک مانگ','Record one month')} ${h(f.name)}">＋ ${T('پارەی دا','Paid')}</button></div>`;
+// first letter of the name; a lone Arabic heh looks like the Kurdish vowel, so show the Kurdish h
+const initial=n=>n.trim().charAt(0).replace('\u0647','\u06BE');
+const mini=f=>`<div class="mr ${paidNow(f)?'ok':'no'}" data-n="${h(f.name.toLowerCase())}">${btn('open:'+f.id,`<i aria-hidden="true">${h(initial(f.name))}</i><span>${h(f.name)}</span>${f.group?`<small>${h(f.group)}</small>`:''}<em>${paidNow(f)?'✓ '+T('دراوە','Paid'):'✗ '+T('نەدراوە','Not paid')}</em><b>${owed(f)?iq(owed(f)):'—'}</b>`,'mini')}<button class="go plus" data-a="pay:${f.id}:1" aria-label="${T('پارەی یەک مانگ','Record one month')} ${h(f.name)}">＋ ${T('پارەی دا','Paid')}</button></div>`;
 const FF={all:()=>true,paid:f=>paidNow(f),un:f=>!paidNow(f),late:f=>behind(f)>=3};
 const chips=()=>`<div class="subs">${[['all','هەموو','All'],['paid','دراوە','Paid'],['un','نەدراوە','Not paid'],['late','دواکەوتوو (٣+)','Late (3+)']].map(k=>btn('ff:'+k[0],T(k[1],k[2]),ff==k[0]?'go':'')).join('')}</div>`;
 const icon=d=>`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
@@ -658,11 +662,13 @@ const famForm=f=>{if(!D.start)return `<section>${T('سەرەتا مانگی دە
  return `<section><h2>${f?T('دەستکاری ماڵ','Edit home'):T('تۆمارکردنی ماڵ','Register a home')}</h2>${inp('name',T('ناوی گەورەی ماڵ','Head of home'),f?.name)}${inp('phone',T('ژمارەی مۆبایل','Phone number'),f?.phone,'type="tel"')}${inp('group',T('شوێنی نیشتەجێبوون','Place where they live'),f?.group,'list="gl"')}<div class="pick">${PLACES.map(x=>btn('place:'+x,x)).join('')}</div><datalist id="gl">${groups().map(g=>`<option value="${h(g)}">`).join('')}</datalist><label>${T('ئەندامانی ماڵ (هەر ناوێک لە دێڕێک)','Covered household members (one per line)')}<textarea id="members" rows="4">${h(f?.members)}</textarea></label>
  ${f?inp('joined',T('بەرواری ئەندامبوون','Date joined'),f.joined.slice(0,10),'type="date"')+btn('savef:'+f.id,T('تۆمارکردن','Save'),'go'):`<p><b>${T('ئەندامی نوێ: ئێستا دەبێت بدات','New home pays today')}: ${iq(JOIN)}</b></p>${btn('savef:',armed=='savef:'?T('پارەکە وەرگیرا؟ دووبارە دابگرە','Money received? Tap again'):T('پارەی دا، تۆماری بکە','Paid, register'),armed=='savef:'?'cta':'go')}
  <p>${btn('addclose',T('داخستن','Close'))}</p>`}</section>`};
-function famPage(f){const y=Math.floor(now()/12),a=base(f)+1,end=f.gone?mi(f.end):now();
+let fy=0;
+function famPage(f){const y=fy||Math.floor(now()/12),years=[];for(let i=Math.floor(start()/12);i<=Math.floor(Math.max(now(),through(f))/12);i++)years.push(i);
+ const a=base(f)+1,end=Math.min(f.gone?mi(f.end):due(),due());
  const cells=[...Array(12)].map((_,i)=>{const n=y*12+i;return `<span class="${n>=a&&n<=through(f)?'p':n>=a&&n<=end?'d':''}">${i+1}</span>`}).join('');
  const ps=D.p.filter(p=>p.fam==f.id).reverse();
  const text=owed(f)?`${f.name}: ${T('قەرز','amount due')} ${owed(f)} IQD`:`${f.name}: ${T('پارەی داوە تا','paid up to')} ${ms(through(f))}`;
- return `${btn('tab:'+'f',T('گەڕانەوە','Back'))}<section><h2>${h(f.name)}</h2><p>${tel(f)}</p>${cover(f).html}<br>${status(f)}${f.members?`<p style="white-space:pre-line"><b>${T('ئەندامانی ماڵ','Household')}</b>\n${h(f.members)}</p>`:''}<div>${y}</div>${!f.gone&&feeDue(f)?`<p>${btn('join:'+f.id,T('پارەی ئەندامێتی دا','Joining fee paid')+': '+iq(JOIN),'go')}</p>`:''}<div class="months">${cells}</div>
+ return `${btn('tab:'+'f',T('گەڕانەوە','Back'))}<section><h2>${h(f.name)}</h2><p>${tel(f)}</p>${cover(f).html}<br>${status(f)}${f.members?`<p style="white-space:pre-line"><b>${T('ئەندامانی ماڵ','Household')}</b>\n${h(f.members)}</p>`:''}<p class="row">${years.map(n=>btn('fy:'+n,n,n==y?'go':'')).join('')}</p>${!f.gone&&feeDue(f)?`<p>${btn('join:'+f.id,T('پارەی ئەندامێتی دا','Joining fee paid')+': '+iq(JOIN),'go')}</p>`:''}<div class="months">${cells}</div>
  ${owed(f)?`<p>${payAll(f)}</p>`:''}${f.gone?'':`<div class="row">${[1,3,6,12].map(n=>btn('pay:'+f.id+':'+n,n+' '+T('مانگ','mo')+'<br>'+iq(n*FEE),'go')).join('')}</div>`}<p class="row">${btn('doc:f:'+f.id,T('چاپی تۆماری ماڵ','Home printout'))}${wa(f,text)}${f.gone?'':arm('delf:'+f.id,T('سڕینەوەی ماڵ','Remove home'))}</p></section>
  <section><h2>${T('پارەدانەکان','Payments')}</h2>${ps.map(p=>`<div class="line"><span><b>${T('پسوولە','Receipt')} #${p.no}</b><br>${p.date}, ${iq(p.v)}<br>${wa(f,`${D.set?.name||T('سندوقی پرسەی عەشیرەت','Clan Funeral Fund')}\n${T('پسوولە','Receipt')} #${p.no}\n${f.name}\n${p.date}\n${p.v} IQD (${[p.months?p.months+' '+T('مانگ','months'):'',p.fee?T('ئەندامێتی','joining fee'):''].filter(Boolean).join(' + ')})`,T('ناردنی پسوولە','Send receipt'))}</span>${btn('edit:p:'+p.id,T('دەستکاری','Edit'))}${arm('delp:'+p.id,T('سڕینەوە','Delete'))}</div>`).join('')||T('هیچ نییە','None yet')}
  ${old(f).map(e=>`<div class="line"><span>${T('پشکی کۆنی پرسە','Old funeral share')}: ${h(e.dead)}<br>${iq(e.share)}</span>${btn('old:'+e.id+':'+f.id,T('پارەی دا','Mark paid'))}</div>`).join('')}</section>${famForm(f)}`}
@@ -860,7 +866,8 @@ $('app').onclick=async ev=>{const b=ev.target.closest('[data-a]');if(!b)return;
  else if(k=='xp'){csv('payments',[['No','Date','Home','Months','Amount (IQD)'],...D.p.map(p=>[p.no,p.date,fam(p.fam).name,p.months,p.v])]);return}
  else if(k=='xl'){xl=xl?0:1;try{localStorage.setItem(KEY+'Z',xl)}catch(e){}}
  else if(k=='tab'){doc='';open=false;tab=v;view=null;q='';msg=''}
- else if(k=='open'){tab='f';view=v;scrollTo(0,0)}
+ else if(k=='fy'){fy=+v;return keep()}
+  else if(k=='open'){tab='f';view=v;fy=0;scrollTo(0,0)}
  else if(k=='start'){const x=$('start').value;if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(x)||mi(x)>now())return $('start').focus();note('دەستپێک: '+x,'Start month: '+x);D.start=x;say(ok);save()}
  else if(!D.start&&(k=='payall'||k=='pay'||k=='join')){tab='c';view=null}
  else if(k=='payall'){const f=fam(v),due=owed(f);if(due){addPay({id,fam:v,months:behind(f),fee:f.gone?0:feeDue(f),v:due,date:today()});undoable(ok+' '+h(f.name)+': '+iq(due),{p:id});save()}}
